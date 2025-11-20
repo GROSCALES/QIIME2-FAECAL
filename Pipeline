@@ -1,0 +1,194 @@
+# ============================================================
+# 1. DATA IMPORT
+# ============================================================
+
+mkdir 1-importing-data
+
+# Import paired-end sequencing data into QIIME2 using a manifest file (samples.tsv)
+qiime tools import \
+  --type 'SampleData[PairedEndSequencesWithQuality]' \
+  --input-path samples.tsv \
+  --output-path 1-importing-data/paired-end-demux.qza \
+  --input-format PairedEndFastqManifestPhred33V2
+
+# Generate a summary visualization of sequence quality and distribution
+qiime demux summarize \
+  --i-data 1-importing-data/paired-end-demux.qza \
+  --o-visualization 1-importing-data/paired-end-demux.qzv
+# .qzv files can be viewed at: https://view.qiime2.org
+
+# ============================================================
+# 2. DENOISING AND ERROR CORRECTION WITH DADA2
+# ============================================================
+
+mkdir 2-denoise-DADA2
+
+# DADA2 paired-end denoising: trims, truncates, filters, and corrects errors
+qiime dada2 denoise-paired \
+  --i-demultiplexed-seqs 1-importing-data/paired-end-demux.qza \
+  --p-trim-left-f 20 \
+  --p-trim-left-r 20 \
+  --p-trunc-len-f 230 \
+  --p-trunc-len-r 180 \
+  --o-denoising-stats 2-denoise-DADA2/denoising-stats.qza \
+  --o-table 2-denoise-DADA2/table.qza \
+  --o-representative-sequences 2-denoise-DADA2/rep-seqs.qza
+
+# ============================================================
+# 3. DENOISING RESULTS SUMMARY AND VISUALIZATION
+# ============================================================
+
+# Summarize frequency table
+qiime feature-table summarize \
+  --i-table 2-denoise-DADA2/table.qza \
+  --o-visualization 2-denoise-DADA2/table.qzv \
+  --m-sample-metadata-file 3-singletons/metadata.tsv
+
+# Tabulate representative sequences
+qiime feature-table tabulate-seqs \
+  --i-data 2-denoise-DADA2/rep-seqs.qza \
+  --o-visualization 2-denoise-DADA2/rep-seqs.qzv
+
+# Denoising stats summary
+qiime metadata tabulate \
+  --m-input-file 2-denoise-DADA2/denoising-stats.qza \
+  --o-visualization 2-denoise-DADA2/denoising-stats.qzv
+
+# ============================================================
+# 4. SINGLETON FILTERING
+# ============================================================
+
+mkdir 3-singletons
+
+# Filter out features with frequency <2
+qiime feature-table filter-features \
+  --i-table 2-denoise-DADA2/table.qza \
+  --p-min-frequency 2 \
+  --o-filtered-table 3-singletons/table-sg-filt.qza
+
+# Filter representative sequences accordingly
+qiime feature-table filter-seqs \
+  --i-data 2-denoise-DADA2/rep-seqs.qza \
+  --i-table 3-singletons/table-sg-filt.qza \
+  --o-filtered-data 3-singletons/rep-seqs-sg-filt.qza
+
+# Summarize filtered table
+qiime feature-table summarize \
+  --i-table 3-singletons/table-sg-filt.qza \
+  --o-visualization 3-singletons/table-sg-filt.qzv \
+  --m-sample-metadata-file 3-singletons/metadata.tsv
+
+# Tabulate filtered representative sequences
+qiime feature-table tabulate-seqs \
+  --i-data 3-singletons/rep-seqs-sg-filt.qza \
+  --o-visualization 3-singletons/rep-seqs-sg-filt.qzv
+
+# ============================================================
+# 5. TAXONOMIC ASSIGNMENT
+# ============================================================
+
+mkdir 4-taxonomy
+
+# Download pre-trained SILVA 138 Naive Bayes classifier
+wget https://data.qiime2.org/classifiers/sklearn-1.4.2/silva/silva-138-99-nb-classifier.qza
+
+# Assign taxonomy
+qiime feature-classifier classify-sklearn \
+  --i-classifier silva-138-99-nb-classifier.qza \
+  --i-reads 3-singletons/rep-seqs-sg-filt.qza \
+  --o-classification 4-taxonomy/taxonomy.qza
+
+# Visualize taxonomy
+qiime metadata tabulate \
+  --m-input-file 4-taxonomy/taxonomy.qza \
+  --o-visualization 4-taxonomy/taxonomy.qzv
+
+# Export taxonomy for external use
+qiime tools export \
+  --input-path 4-taxonomy/taxonomy.qza \
+  --output-path 4-taxonomy/taxonomy_exported
+
+# ============================================================
+# 6. REMOVE UNWANTED SEQUENCES (Eukarya, Unassigned, Archaea, Mitochondria, Chloroplast)
+# ============================================================
+
+awk -F'\t' '$2 ~ /^d__Eukaryota/ {print $1}' taxonomy.tsv > eukaryota_ids.txt
+awk -F'\t' '$2 ~ /Unassigned/ {print $1}' taxonomy.tsv > unassigned_ids.txt
+awk -F'\t' '$2 ~ /^d__Archaea/ {print $1}' taxonomy.tsv > archaea_ids.txt
+awk -F'\t' '$2 ~ /mitochondria/ {print $1}' taxonomy.tsv > mitochondria_ids.txt
+awk -F'\t' '$2 ~ /chloroplast/ {print $1}' taxonomy.tsv > chloroplast_ids.txt
+
+echo "Feature ID" > ids_to_exclude.txt
+cat eukaryota_ids.txt unassigned_ids.txt archaea_ids.txt mitochondria_ids.txt chloroplast_ids.txt >> ids_to_exclude.txt
+
+mkdir 5-excluded
+
+qiime feature-table filter-features \
+  --i-table 3-singletons/table-sg-filt.qza \
+  --m-metadata-file 4-taxonomy/taxonomy_exported/ids_to_exclude.txt \
+  --p-exclude-ids \
+  --o-filtered-table 5-excluded/filtered-table.qza
+
+qiime feature-table summarize \
+  --i-table 5-excluded/filtered-table.qza \
+  --o-visualization 5-excluded/filtered-table.qzv
+
+# ============================================================
+# 7. TAXA BARPLOTS
+# ============================================================
+
+qiime taxa barplot \
+  --i-table 5-excluded/filtered-table.qza \
+  --i-taxonomy 4-taxonomy/taxonomy.qza \
+  --m-metadata-file metadata.txt \
+  --o-visualization 4-taxonomy/taxa-bar-plots.qzv
+
+# ============================================================
+# 8. FECAL CONTAMINATION FILTERING
+# ============================================================
+
+mkdir 6-Fecal
+
+qiime taxa filter-table \
+  --i-table 5-excluded/filtered-table.qza \
+  --i-taxonomy 4-taxonomy/taxonomy.qza \
+  --p-include Escherichia,Enterococcus,Bacteroides,Clostridium,Streptococcus,Fusobacterium,Lactobacillus,Prevotella,Ruminococcus,Bifidobacterium \
+  --o-filtered-table 6-Fecal/fecal-contamination-table.qza
+
+qiime taxa barplot \
+  --i-table 6-Fecal/fecal-contamination-table.qza \
+  --i-taxonomy 4-taxonomy/taxonomy.qza \
+  --m-metadata-file metadata.txt \
+  --o-visualization 6-Fecal/fecal-contamination-taxa-bar-plots.qzv
+
+qiime feature-table filter-samples \
+  --i-table 6-Fecal/fecal-contamination-table.qza \
+  --m-metadata-file one-genus-samples.txt \
+  --p-exclude-ids \
+  --o-filtered-table 6-Fecal/fecal-multi-genus.qza
+
+qiime taxa barplot \
+  --i-table 6-Fecal/fecal-multi-genus.qza \
+  --i-taxonomy 4-taxonomy/taxonomy.qza \
+  --m-metadata-file metadata.txt \
+  --o-visualization 6-Fecal/fecal-multi-genus-taxa-bar-plots.qzv
+
+# ============================================================
+# 9. RAREFACTION AND DIVERSITY
+# ============================================================
+
+mkdir 7-Fecal-rarefy
+
+qiime feature-table rarefy \
+  --i-table 6-Fecal/total-sample-filtered-table.qza \
+  --p-sampling-depth 45631 \
+  --o-rarefied-table 7-Fecal-rarefy/fecal-rarefied-table.qza
+
+mkdir 8-rarefraction
+
+qiime feature-table rarefy \
+  --i-table 5-excluded/filtered-table.qza \
+  --p-sampling-depth 41266 \
+  --o-rarefied-table 8-rarefraction/filtered-table-rarefied.qza
+
+
