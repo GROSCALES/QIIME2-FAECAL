@@ -115,8 +115,8 @@ qiime tools export \
 awk -F'\t' '$2 ~ /^d__Eukaryota/ {print $1}' taxonomy.tsv > eukaryota_ids.txt
 awk -F'\t' '$2 ~ /Unassigned/ {print $1}' taxonomy.tsv > unassigned_ids.txt
 awk -F'\t' '$2 ~ /^d__Archaea/ {print $1}' taxonomy.tsv > archaea_ids.txt
-awk -F'\t' '$2 ~ /mitochondria/ {print $1}' taxonomy.tsv > mitochondria_ids.txt
-awk -F'\t' '$2 ~ /chloroplast/ {print $1}' taxonomy.tsv > chloroplast_ids.txt
+awk -F'\t' '$2 ~ /Mitochondria/ {print $1}' taxonomy.tsv > mitochondria_ids.txt
+awk -F'\t' '$2 ~ /Chloroplast/ {print $1}' taxonomy.tsv > chloroplast_ids.txt
 
 echo "Feature ID" > ids_to_exclude.txt
 cat eukaryota_ids.txt unassigned_ids.txt archaea_ids.txt mitochondria_ids.txt chloroplast_ids.txt >> ids_to_exclude.txt
